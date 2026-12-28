@@ -77,6 +77,15 @@ public struct BinaryEncoder: Sendable {
     }
 }
 
+/// Whether `type` is written directly. Checked before the casts below, which are
+/// slow and match only these types and an optional of one.
+fileprivate func isLeaf(_ type: Any.Type) -> Bool {
+    return type == Data.self || type == UUID.self || type == String.self || type == Bool.self ||
+        type == Int.self || type == Int8.self || type == Int16.self || type == Int32.self ||
+        type == Int64.self || type == UInt.self || type == UInt8.self || type == UInt16.self ||
+        type == UInt32.self || type == UInt64.self || type == Double.self || type == Float.self
+}
+
 fileprivate final class EncoderStorage: @unchecked Sendable {
     
     private(set) var data: Data
@@ -453,74 +462,77 @@ fileprivate struct BinaryKeyedEncodingContainer<Key: CodingKey>: KeyedEncodingCo
     // MARK: - Generic Encodable
     
     mutating func encode<T>(_ value: T, forKey key: Key) throws where T : Encodable {
+        let optional = value as? _OptionalEncodingShim
         // Fast path: primitives use the specialized implementations above.
-        if let data = value as? Data {
-            try encode(data, forKey: key)
-            return
-        }
-        if let uuid = value as? UUID {
-            try encode(uuid, forKey: key)
-            return
-        }
-        if let string = value as? String {
-            try encode(string, forKey: key)
-            return
-        }
-        if let bool = value as? Bool {
-            try encode(bool, forKey: key)
-            return
-        }
-        if let int = value as? Int {
-            try encode(int, forKey: key)
-            return
-        }
-        if let int8 = value as? Int8 {
-            try encode(int8, forKey: key)
-            return
-        }
-        if let int16 = value as? Int16 {
-            try encode(int16, forKey: key)
-            return
-        }
-        if let int32 = value as? Int32 {
-            try encode(int32, forKey: key)
-            return
-        }
-        if let int64 = value as? Int64 {
-            try encode(int64, forKey: key)
-            return
-        }
-        if let uint = value as? UInt {
-            try encode(uint, forKey: key)
-            return
-        }
-        if let uint8 = value as? UInt8 {
-            try encode(uint8, forKey: key)
-            return
-        }
-        if let uint16 = value as? UInt16 {
-            try encode(uint16, forKey: key)
-            return
-        }
-        if let uint32 = value as? UInt32 {
-            try encode(uint32, forKey: key)
-            return
-        }
-        if let uint64 = value as? UInt64 {
-            try encode(uint64, forKey: key)
-            return
-        }
-        if let double = value as? Double {
-            try encode(double, forKey: key)
-            return
-        }
-        if let float = value as? Float {
-            try encode(float, forKey: key)
-            return
+        if optional != nil || isLeaf(T.self) {
+            if let data = value as? Data {
+                try encode(data, forKey: key)
+                return
+            }
+            if let uuid = value as? UUID {
+                try encode(uuid, forKey: key)
+                return
+            }
+            if let string = value as? String {
+                try encode(string, forKey: key)
+                return
+            }
+            if let bool = value as? Bool {
+                try encode(bool, forKey: key)
+                return
+            }
+            if let int = value as? Int {
+                try encode(int, forKey: key)
+                return
+            }
+            if let int8 = value as? Int8 {
+                try encode(int8, forKey: key)
+                return
+            }
+            if let int16 = value as? Int16 {
+                try encode(int16, forKey: key)
+                return
+            }
+            if let int32 = value as? Int32 {
+                try encode(int32, forKey: key)
+                return
+            }
+            if let int64 = value as? Int64 {
+                try encode(int64, forKey: key)
+                return
+            }
+            if let uint = value as? UInt {
+                try encode(uint, forKey: key)
+                return
+            }
+            if let uint8 = value as? UInt8 {
+                try encode(uint8, forKey: key)
+                return
+            }
+            if let uint16 = value as? UInt16 {
+                try encode(uint16, forKey: key)
+                return
+            }
+            if let uint32 = value as? UInt32 {
+                try encode(uint32, forKey: key)
+                return
+            }
+            if let uint64 = value as? UInt64 {
+                try encode(uint64, forKey: key)
+                return
+            }
+            if let double = value as? Double {
+                try encode(double, forKey: key)
+                return
+            }
+            if let float = value as? Float {
+                try encode(float, forKey: key)
+                return
+            }
         }
         
         // ✅ Special-case Optional<Wrapped> so dictionaries encode nil correctly.
-        if let optional = value as? _OptionalEncodingShim {
+        if let optional {
             let lenPos = beginKeyValue(key)
 
             if optional._isNil {
@@ -769,69 +781,71 @@ fileprivate struct BinaryUnkeyedEncodingContainer: UnkeyedEncodingContainer, Sen
         }
         
         // Special-case leaf / primitive types
-        if let data = value as? Data {
-            try encode(data)
-            return
-        }
-        if let uuid = value as? UUID {
-            try encode(uuid)
-            return
-        }
-        if let string = value as? String {
-            try encode(string)
-            return
-        }
-        if let bool = value as? Bool {
-            try encode(bool)
-            return
-        }
-        if let int = value as? Int {
-            try encode(int)
-            return
-        }
-        if let int8 = value as? Int8 {
-            try encode(int8)
-            return
-        }
-        if let int16 = value as? Int16 {
-            try encode(int16)
-            return
-        }
-        if let int32 = value as? Int32 {
-            try encode(int32)
-            return
-        }
-        if let int64 = value as? Int64 {
-            try encode(int64)
-            return
-        }
-        if let uint = value as? UInt {
-            try encode(uint)
-            return
-        }
-        if let uint8 = value as? UInt8 {
-            try encode(uint8)
-            return
-        }
-        if let uint16 = value as? UInt16 {
-            try encode(uint16)
-            return
-        }
-        if let uint32 = value as? UInt32 {
-            try encode(uint32)
-            return
-        }
-        if let uint64 = value as? UInt64 {
-            try encode(uint64)
-            return
-        }
-        if let double = value as? Double {
-            try encode(double)
-            return
-        }
-        if let float = value as? Float {
-            try encode(float)
-            return
+        if isLeaf(T.self) {
+            if let data = value as? Data {
+                try encode(data)
+                return
+            }
+            if let uuid = value as? UUID {
+                try encode(uuid)
+                return
+            }
+            if let string = value as? String {
+                try encode(string)
+                return
+            }
+            if let bool = value as? Bool {
+                try encode(bool)
+                return
+            }
+            if let int = value as? Int {
+                try encode(int)
+                return
+            }
+            if let int8 = value as? Int8 {
+                try encode(int8)
+                return
+            }
+            if let int16 = value as? Int16 {
+                try encode(int16)
+                return
+            }
+            if let int32 = value as? Int32 {
+                try encode(int32)
+                return
+            }
+            if let int64 = value as? Int64 {
+                try encode(int64)
+                return
+            }
+            if let uint = value as? UInt {
+                try encode(uint)
+                return
+            }
+            if let uint8 = value as? UInt8 {
+                try encode(uint8)
+                return
+            }
+            if let uint16 = value as? UInt16 {
+                try encode(uint16)
+                return
+            }
+            if let uint32 = value as? UInt32 {
+                try encode(uint32)
+                return
+            }
+            if let uint64 = value as? UInt64 {
+                try encode(uint64)
+                return
+            }
+            if let double = value as? Double {
+                try encode(double)
+                return
+            }
+            if let float = value as? Float {
+                try encode(float)
+                return
+            }
         }
         
         // Fallback for structured types
@@ -917,69 +931,71 @@ fileprivate struct BinarySingleValueEncodingContainer: SingleValueEncodingContai
     
     mutating func encode<T>(_ value: T) throws where T : Encodable {
         
-        if let data = value as? Data {
-            try encode(data)
-            return
-        }
-        if let uuid = value as? UUID {
-            try encode(uuid)
-            return
-        }
-        if let string = value as? String {
-            try encode(string)
-            return
-        }
-        if let bool = value as? Bool {
-            try encode(bool)
-            return
-        }
-        if let int = value as? Int {
-            try encode(int)
-            return
-        }
-        if let int = value as? Int8 {
-            try encode(int)
-            return
-        }
-        if let int = value as? Int16 {
-            try encode(int)
-            return
-        }
-        if let int = value as? Int32 {
-            try encode(int)
-            return
-        }
-        if let int64 = value as? Int64 {
-            try encode(int64)
-            return
-        }
-        if let int = value as? UInt {
-            try encode(int)
-            return
-        }
-        if let int = value as? UInt8 {
-            try encode(int)
-            return
-        }
-        if let int = value as? UInt16 {
-            try encode(int)
-            return
-        }
-        if let int = value as? UInt32 {
-            try encode(int)
-            return
-        }
-        if let int = value as? UInt64 {
-            try encode(int)
-            return
-        }
-        if let double = value as? Double {
-            try encode(double)
-            return
-        }
-        if let int = value as? Float {
-            try encode(int)
-            return
+        if isLeaf(T.self) || value is _OptionalEncodingShim {
+            if let data = value as? Data {
+                try encode(data)
+                return
+            }
+            if let uuid = value as? UUID {
+                try encode(uuid)
+                return
+            }
+            if let string = value as? String {
+                try encode(string)
+                return
+            }
+            if let bool = value as? Bool {
+                try encode(bool)
+                return
+            }
+            if let int = value as? Int {
+                try encode(int)
+                return
+            }
+            if let int = value as? Int8 {
+                try encode(int)
+                return
+            }
+            if let int = value as? Int16 {
+                try encode(int)
+                return
+            }
+            if let int = value as? Int32 {
+                try encode(int)
+                return
+            }
+            if let int64 = value as? Int64 {
+                try encode(int64)
+                return
+            }
+            if let int = value as? UInt {
+                try encode(int)
+                return
+            }
+            if let int = value as? UInt8 {
+                try encode(int)
+                return
+            }
+            if let int = value as? UInt16 {
+                try encode(int)
+                return
+            }
+            if let int = value as? UInt32 {
+                try encode(int)
+                return
+            }
+            if let int = value as? UInt64 {
+                try encode(int)
+                return
+            }
+            if let double = value as? Double {
+                try encode(double)
+                return
+            }
+            if let int = value as? Float {
+                try encode(int)
+                return
+            }
         }
         
         // For other types, let them choose their own container (usually keyed/unkeyed)

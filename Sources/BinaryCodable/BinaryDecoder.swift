@@ -555,32 +555,29 @@ fileprivate struct _BinaryDecoder: Decoder, @unchecked Sendable {
 
 // MARK: - Keyed container
 
+/// Where one key's value is. Kept outside the generic container: nested in it, the
+/// type had to be looked up at run time on every access.
+fileprivate struct KeyedValueEntry: Sendable {
+    let valueOffset: Int   // start of the presence flag for this value
+    let valueLength: Int   // length of the value payload in bytes
+}
+
 fileprivate struct BinaryKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingContainerProtocol, Sendable {
     typealias Key = Key
     
     let decoder: _BinaryDecoder
     private var storage: DecoderStorage { decoder.storage }
     
-    struct Entry {
-        let key: Key
-        let valueOffset: Int   // start of the presence flag for this value
-        let valueLength: Int   // length of the value payload in bytes
-    }
-    
-    private let entries: [Entry]
-    /// `stringValue` of each key → its position in `entries`.
-    private let entryIndex: [String: Int]
+    /// All keys present in this keyed container.
+    let allKeys: [Key]
+    /// `stringValue` of each key → where its value is.
+    private let entries: [String: KeyedValueEntry]
     /// The bound this container was created under; none of its values may read past it.
     private let containerEnd: Int
     
     var codingPath: [CodingKey] {
         get { storage.codingPath }
         set { storage.setCodingPath(newValue) }
-    }
-    
-    /// All keys present in this keyed container.
-    var allKeys: [Key] {
-        entries.map { $0.key }
     }
     
     init(decoder: _BinaryDecoder) throws {
@@ -609,10 +606,10 @@ fileprivate struct BinaryKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingCo
             )
         }
 
-        var tmpEntries: [Entry] = []
-        tmpEntries.reserveCapacity(min(count, 1_024))
-        var tmpIndex: [String: Int] = [:]
-        tmpIndex.reserveCapacity(min(count, 1_024))
+        var keys: [Key] = []
+        keys.reserveCapacity(min(count, 1_024))
+        var entries: [String: KeyedValueEntry] = [:]
+        entries.reserveCapacity(min(count, 1_024))
         
         for _ in 0..<count {
             // 1) key name (String)
@@ -630,22 +627,22 @@ fileprivate struct BinaryKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingCo
             
             // Convert to CodingKey if possible; unknown keys are ignored (like JSONDecoder).
             // A repeated key keeps its first value and is listed once.
-            if let codingKey = Key(stringValue: keyName), tmpIndex[codingKey.stringValue] == nil {
-                tmpIndex[codingKey.stringValue] = tmpEntries.count
-                tmpEntries.append(Entry(key: codingKey,
-                                        valueOffset: valueOffset,
-                                        valueLength: valueLength))
+            if let codingKey = Key(stringValue: keyName), entries[codingKey.stringValue] == nil {
+                keys.append(codingKey)
+                entries[codingKey.stringValue] = KeyedValueEntry(
+                    valueOffset: valueOffset,
+                    valueLength: valueLength)
             }
         }
         
-        self.entries = tmpEntries
-        self.entryIndex = tmpIndex
+        self.allKeys = keys
+        self.entries = entries
     }
     
     // MARK: - Helpers
     
-    private func entry(for key: Key) -> Entry? {
-        entryIndex[key.stringValue].map { entries[$0] }
+    private func entry(for key: Key) -> KeyedValueEntry? {
+        entries[key.stringValue]
     }
     
     private func withValue<T>(for key: Key, _ body: () throws -> T) throws -> T {
@@ -1008,6 +1005,13 @@ fileprivate struct BinaryKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingCo
                 storage.appendCodingPath(key)
                 defer { storage.removeLastKey() }
                 
+                // An optional `Data` or `UUID` under a key is written in the compact
+                // form, as a plain one is, not as its own `encode(to:)` writes it.
+                if let wrapped = (T.self as? _OptionalMarker.Type)?._wrappedType {
+                    if wrapped == Data.self, let value = try decoder.readData() as? T { return value }
+                    if wrapped == UUID.self, let value = try decoder.readUUID() as? T { return value }
+                }
+                
                 // presence already consumed, so decode wrapped directly
                 return try optMeta._decodeWrapped(from: decoder) as! T
             }
@@ -1081,11 +1085,23 @@ fileprivate struct BinaryKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingCo
     }
     
     func nestedUnkeyedContainer(forKey key: Key) throws -> any UnkeyedDecodingContainer {
-        return try withValue(for: key) {
-            storage.appendCodingPath(key)
-            defer { storage.removeLastKey() }
-            return try BinaryUnkeyedDecodingContainer(decoder: decoder)
+        guard let entry = entry(for: key) else {
+            throw DecodingError.keyNotFound(
+                key,
+                .init(codingPath: codingPath,
+                      debugDescription: "No value associated with key \(key.stringValue)")
+            )
         }
+        // The caller reads the container after this returns, when the shared position
+        // has moved on. So it gets a position of its own, held to this value's bytes.
+        let own = DecoderStorage(
+            data: storage.data,
+            offset: entry.valueOffset,
+            codingPath: codingPath + [key],
+            version: storage.version,
+            limits: storage.limits)
+        own.setEnd(min(containerEnd, entry.valueOffset + entry.valueLength))
+        return try BinaryUnkeyedDecodingContainer(decoder: _BinaryDecoder(storage: own, userInfo: decoder.userInfo))
     }
     
     func superDecoder() throws -> Decoder {
@@ -1464,13 +1480,10 @@ fileprivate struct BinaryUnkeyedDecodingContainer: UnkeyedDecodingContainer, Sen
                             ? try decoder.readFloat() 
                             : Float(try decoder.readDouble())
                         return (v as? T) ?? optMeta._nilValue() as! T
-                    } else if wrappedType == Data.self {
-                        let v = try decoder.readData()
-                        return (v as? T) ?? optMeta._nilValue() as! T
-                    } else if wrappedType == UUID.self {
-                        let v = try decoder.readUUID()
-                        return (v as? T) ?? optMeta._nilValue() as! T
                     }
+                    // `Data` and `UUID` are not read here: inside an optional element the
+                    // encoder writes them as their own `encode(to:)` does, which the
+                    // fallback below reads.
                 }
                 
                 // Fallback to the original method for complex types
